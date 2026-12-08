@@ -50,6 +50,27 @@ client.sessions.clear_client_session("sid_0123456789abcdefghjkmnpqrs")
 puts "#{session[:decision][:automation_status]} #{session[:highlights].first&.fetch(:summary, nil)}"
 ```
 
+### Evaluate a session
+
+Call `evaluate` from your server with the Foil session ID that your page or app sends you. Foil waits up to `timeout_ms` milliseconds (default 5000, at most 15000) for the result. Set `wait_for: "fingerprint"` to return as soon as the visitor fingerprint is known. You can attach your own identifiers in the same call.
+
+```ruby
+evaluation = client.sessions.evaluate(
+  "sid_0123456789abcdefghjkmnpqrs",
+  wait_for: "verdict",
+  timeout_ms: 5000,
+  client_user_id: "user_123"
+)
+
+if evaluation[:status] == "pending"
+  # The result was not ready in time. Call evaluate again.
+else
+  puts "#{evaluation[:decision][:automation][:verdict]} #{evaluation[:decision][:anomaly][:level]}"
+end
+```
+
+When `status == "pending"`, `decision` is `nil`. With `wait_for: "fingerprint"`, `decision` can also be `nil` on a ready response. For this call the client extends its HTTP timeout to `timeout_ms` plus five seconds when that is longer than your configured `timeout:`, so the request does not end before Foil answers. The call is not retried automatically.
+
 ### Sealed token verification
 
 ```ruby

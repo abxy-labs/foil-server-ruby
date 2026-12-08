@@ -257,6 +257,151 @@ class ClientTest < Minitest::Test
     assert_equal "session.result.persisted", client.webhooks.retrieve_event("org_56789abcdefghjkmnpqrstvwxy", "wevt_0123456789abcdef0123456789abcdef")[:type]
   end
 
+  SESSION_ID = "sid_0123456789abcdefghjkmnpqrs".freeze
+  EVALUATE_URL = "https://api.usefoil.com/v1/sessions/sid_0123456789abcdefghjkmnpqrs/evaluate".freeze
+
+  def evaluate_client(fixture, requests, status: 200, headers: {}, timeout: Foil::Server::Client::DEFAULT_TIMEOUT)
+    Foil::Server::Client.new(
+      secret_key: "sk_live_test",
+      timeout: timeout,
+      transport: lambda do |request|
+        requests << request
+        [status, headers, JSON.dump(fixture)]
+      end
+    )
+  end
+
+  def test_sessions_evaluate_sends_only_given_keys
+    requests = []
+    client = evaluate_client(load_fixture("api/sessions/evaluate-ready.json"), requests)
+
+    client.sessions.evaluate(
+      SESSION_ID,
+      wait_for: "fingerprint",
+      timeout_ms: 2000,
+      client_user_id: "user_123",
+      client_application_id: "app_123",
+      client_session_id: "sess_123"
+    )
+    client.sessions.evaluate(SESSION_ID, client_user_id: "user_123")
+    client.sessions.evaluate(SESSION_ID)
+    client.sessions.evaluate("sid with/slash")
+
+    requests.first(3).each do |request|
+      assert_equal "POST", request[:method]
+      assert_equal EVALUATE_URL, request[:url]
+      assert_equal "Bearer sk_live_test", request[:headers]["Authorization"]
+      assert_equal "application/json", request[:headers]["Content-Type"]
+    end
+    assert_equal(
+      [
+        {
+          "wait_for" => "fingerprint",
+          "timeout_ms" => 2000,
+          "client_user_id" => "user_123",
+          "client_application_id" => "app_123",
+          "client_session_id" => "sess_123"
+        },
+        { "client_user_id" => "user_123" },
+        {}
+      ],
+      requests.first(3).map { |request| JSON.parse(request[:body]) }
+    )
+    assert_equal "{}", requests[2][:body]
+    assert_equal "https://api.usefoil.com/v1/sessions/sid+with%2Fslash/evaluate", requests[3][:url]
+  end
+
+  def test_sessions_evaluate_returns_ready_session
+    client = evaluate_client(load_fixture("api/sessions/evaluate-ready.json"), [])
+
+    evaluation = client.sessions.evaluate(SESSION_ID)
+
+    assert_equal "ready", evaluation[:status]
+    assert_equal SESSION_ID, evaluation[:session_id]
+    assert_equal "user_123", evaluation[:client_user_id]
+    assert_equal "vid_456789abcdefghjkmnpqrstvwx", evaluation[:visitor_fingerprint][:id]
+    assert_equal "fingerprint", evaluation[:device_cluster][:matched_by]
+    assert_equal "behavioral", evaluation[:decision][:phase]
+    assert_equal false, evaluation[:decision][:is_provisional]
+    assert_equal "bot", evaluation[:decision][:automation][:verdict]
+    assert_equal 94, evaluation[:decision][:automation][:score]
+    assert_equal "elevated", evaluation[:decision][:anomaly][:level]
+    assert_equal "tampering", evaluation[:decision][:anomaly][:device][:reasons].first[:key]
+    assert_equal [], evaluation[:decision][:anomaly][:network][:reasons]
+    refute_empty evaluation[:highlights]
+    refute_empty evaluation[:signals_fired]
+    assert_kind_of Hash, evaluation[:embed]
+  end
+
+  def test_sessions_evaluate_returns_pending_session
+    client = evaluate_client(load_fixture("api/sessions/evaluate-pending.json"), [])
+
+    evaluation = client.sessions.evaluate(SESSION_ID, timeout_ms: 0)
+
+    assert_equal "pending", evaluation[:status]
+    assert_equal SESSION_ID, evaluation[:session_id]
+    assert_nil evaluation[:decision]
+    assert_nil evaluation[:device_cluster]
+    assert_nil evaluation[:embed]
+    assert_equal [], evaluation[:highlights]
+    assert_equal [], evaluation[:signals_fired]
+  end
+
+  def test_sessions_evaluate_treats_absent_anomaly_reasons_as_empty
+    fixture = load_fixture("api/sessions/evaluate-ready.json")
+    fixture[:data][:decision][:anomaly][:device].delete(:reasons)
+    fixture[:data][:decision][:anomaly][:network].delete(:reasons)
+    client = evaluate_client(fixture, [])
+
+    anomaly = client.sessions.evaluate(SESSION_ID)[:decision][:anomaly]
+
+    assert_equal [], anomaly[:device][:reasons]
+    assert_equal [], anomaly[:network][:reasons]
+  end
+
+  def test_sessions_evaluate_extends_http_timeout_past_the_long_poll
+    short = Foil::Server::Client.new(secret_key: "sk_live_test", timeout: 5)
+    assert_equal 10.0, short.evaluate_timeout(nil)
+    assert_equal 20.0, short.evaluate_timeout(15_000)
+    assert_equal 5.0, short.evaluate_timeout(0)
+
+    long = Foil::Server::Client.new(secret_key: "sk_live_test", timeout: 30)
+    assert_equal 30, long.evaluate_timeout(15_000)
+
+    observed = []
+    client = Foil::Server::Client.new(secret_key: "sk_live_test", timeout: 5)
+    client.define_singleton_method(:perform_http_request) do |method, _url, _headers, _body, timeout = @timeout|
+      observed << [method, timeout]
+      [200, {}, JSON.dump(data: { status: "pending", decision: nil }, pagination: { limit: 1, has_more: false })]
+    end
+
+    client.sessions.evaluate(SESSION_ID, timeout_ms: 12_000)
+    client.sessions.evaluate(SESSION_ID)
+    client.sessions.list
+
+    assert_equal [["POST", 17.0], ["POST", 10.0], ["GET", 5]], observed
+  end
+
+  def test_sessions_evaluate_rate_limit_raises_api_error_without_retrying
+    fixture = load_fixture("errors/rate-limited.json")
+    requests = []
+    client = evaluate_client(
+      fixture,
+      requests,
+      status: 429,
+      headers: { "x-request-id" => fixture.fetch(:error).fetch(:request_id), "retry-after" => "1" }
+    )
+
+    error = assert_raises(Foil::Server::ApiError) do
+      client.sessions.evaluate(SESSION_ID, client_user_id: "user_123")
+    end
+
+    assert_equal 429, error.status
+    assert_equal "rate_limit.exceeded", error.code
+    assert_equal fixture.fetch(:error).fetch(:request_id), error.request_id
+    assert_equal 1, requests.length
+  end
+
   def test_api_errors_are_parsed
     %w[
       errors/missing-api-key.json

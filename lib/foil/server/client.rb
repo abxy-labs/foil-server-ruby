@@ -8,6 +8,9 @@ module Foil
     class Client
       DEFAULT_BASE_URL = "https://api.usefoil.com".freeze
       DEFAULT_TIMEOUT = 30
+      # Server default for evaluate's timeout_ms, and the margin the HTTP timeout keeps above it.
+      EVALUATE_DEFAULT_WAIT_MS = 5000
+      EVALUATE_TIMEOUT_MARGIN_MS = 5000
       SDK_CLIENT_HEADER = "foil-server-ruby/0.1.0".freeze
 
       attr_reader :sessions, :fingerprints, :organizations, :webhooks, :timeout
@@ -25,7 +28,7 @@ module Foil
         @webhooks = WebhooksResource.new(self)
       end
 
-      def request_json(method, path, query: {}, body: nil, expect_content: true)
+      def request_json(method, path, query: {}, body: nil, expect_content: true, timeout: @timeout)
         url = build_url(path, query)
         headers = {
           "Accept" => "application/json",
@@ -39,7 +42,7 @@ module Foil
           if @transport
             @transport.call(method: method, url: url.to_s, headers: headers, body: body.nil? ? nil : JSON.dump(body))
           else
-            perform_http_request(method, url, headers, body)
+            perform_http_request(method, url, headers, body, timeout)
           end
 
         request_id = response_headers["x-request-id"] || response_headers["X-Request-Id"]
@@ -69,11 +72,20 @@ module Foil
         parse_json(response_body)
       end
 
-      def perform_http_request(method, url, headers, body)
+      # Seconds to allow an evaluate call: the configured timeout, or the server's long-poll
+      # (timeout_ms, default 5000) plus a margin, whichever is longer.
+      def evaluate_timeout(timeout_ms)
+        return nil if @timeout.nil?
+
+        long_poll_seconds = ((timeout_ms || EVALUATE_DEFAULT_WAIT_MS) + EVALUATE_TIMEOUT_MARGIN_MS) / 1000.0
+        [@timeout, long_poll_seconds].max
+      end
+
+      def perform_http_request(method, url, headers, body, timeout = @timeout)
         http = Net::HTTP.new(url.host, url.port)
         http.use_ssl = (url.scheme == "https")
-        http.read_timeout = @timeout
-        http.open_timeout = @timeout
+        http.read_timeout = timeout
+        http.open_timeout = timeout
 
         request_class = case method
         when "GET" then Net::HTTP::Get
@@ -168,6 +180,27 @@ module Foil
         @client.request_json("GET", "/v1/sessions/#{CGI.escape(session_id)}")[:data]
       end
 
+      # Returns the session with its decision, waiting up to timeout_ms on the server.
+      # Client identifiers are only sent when given; use the clear_client_* methods to clear them.
+      # Not retried automatically: the call saves identifiers and counts toward usage.
+      def evaluate(session_id, wait_for: nil, timeout_ms: nil, client_user_id: nil, client_application_id: nil, client_session_id: nil)
+        body = {
+          wait_for: wait_for,
+          timeout_ms: timeout_ms,
+          client_user_id: client_user_id,
+          client_application_id: client_application_id,
+          client_session_id: client_session_id
+        }.reject { |_key, value| value.nil? }
+
+        payload = @client.request_json(
+          "POST",
+          "/v1/sessions/#{CGI.escape(session_id)}/evaluate",
+          body: body,
+          timeout: @client.evaluate_timeout(timeout_ms)
+        )
+        normalize_evaluation(payload[:data])
+      end
+
       def attach_client_user(session_id, client_user_id)
         @client.request_json("PATCH", "/v1/sessions/#{CGI.escape(session_id)}", body: {
           client_user_id: client_user_id
@@ -223,6 +256,19 @@ module Foil
             cursor = page.next_cursor
           end
         end
+      end
+
+      private
+
+      # Anomaly sides may omit reasons; present them as an empty list.
+      def normalize_evaluation(evaluation)
+        anomaly = evaluation.is_a?(Hash) && evaluation[:decision].is_a?(Hash) ? evaluation[:decision][:anomaly] : nil
+        return evaluation unless anomaly.is_a?(Hash)
+
+        %i[device network].each do |side|
+          anomaly[side][:reasons] ||= [] if anomaly[side].is_a?(Hash)
+        end
+        evaluation
       end
     end
 
