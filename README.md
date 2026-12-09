@@ -80,7 +80,7 @@ else
 end
 ```
 
-When `status == "pending"`, `decision` is `nil`. With `wait_for: "fingerprint"`, `decision` can also be `nil` on a ready response. For this call the client extends its HTTP timeout to `timeout_ms` plus five seconds when that is longer than your configured `timeout:`, so the request does not end before Foil answers. The call is not retried automatically.
+When `status == "pending"`, `decision` is `nil`. With `wait_for: "fingerprint"`, `decision` can also be `nil` on a ready response. For this call the built-in transport extends its HTTP timeout to `timeout_ms` plus 10 seconds when that is longer than your configured `timeout:`, so the request does not end before Foil answers. With a custom `transport:`, configure its read timeout to allow the same margin. The call is not retried automatically.
 
 ### Sealed token verification
 

@@ -10,7 +10,7 @@ module Foil
       DEFAULT_TIMEOUT = 30
       # Server default for evaluate's timeout_ms, and the margin the HTTP timeout keeps above it.
       EVALUATE_DEFAULT_WAIT_MS = 5000
-      EVALUATE_TIMEOUT_MARGIN_MS = 5000
+      EVALUATE_TIMEOUT_MARGIN_MS = 10_000
       SDK_CLIENT_HEADER = "foil-server-ruby/0.1.0".freeze
 
       attr_reader :feedback, :sessions, :fingerprints, :organizations, :webhooks, :timeout

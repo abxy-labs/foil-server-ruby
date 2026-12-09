@@ -396,9 +396,9 @@ class ClientTest < Minitest::Test
 
   def test_sessions_evaluate_extends_http_timeout_past_the_long_poll
     short = Foil::Server::Client.new(secret_key: "sk_live_test", timeout: 5)
-    assert_equal 10.0, short.evaluate_timeout(nil)
-    assert_equal 20.0, short.evaluate_timeout(15_000)
-    assert_equal 5.0, short.evaluate_timeout(0)
+    assert_equal 15.0, short.evaluate_timeout(nil)
+    assert_equal 25.0, short.evaluate_timeout(15_000)
+    assert_equal 10.0, short.evaluate_timeout(0)
 
     long = Foil::Server::Client.new(secret_key: "sk_live_test", timeout: 30)
     assert_equal 30, long.evaluate_timeout(15_000)
@@ -414,7 +414,7 @@ class ClientTest < Minitest::Test
     client.sessions.evaluate(SESSION_ID)
     client.sessions.list
 
-    assert_equal [["POST", 17.0], ["POST", 10.0], ["GET", 5]], observed
+    assert_equal [["POST", 22.0], ["POST", 15.0], ["GET", 5]], observed
   end
 
   def test_sessions_evaluate_rate_limit_raises_api_error_without_retrying
