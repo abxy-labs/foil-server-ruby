@@ -65,6 +65,69 @@ class WebhooksTest < Minitest::Test
     assert_equal "webhook.test", event[:type]
   end
 
+  def session_result_body(decision)
+    JSON.dump(
+      id: "wevt_0123456789abcdef0123456789abcdef",
+      object: "webhook_event",
+      type: "session.result.persisted",
+      created: "2026-03-24T20:00:05.000Z",
+      data: {
+        object: "session_result",
+        session: { id: "sid_0123456789abcdefghjkmnpqrs" },
+        event: {
+          id: "evt_23456789abcdefghjkmnpqrstv",
+          scoring_event_id: "1842",
+          phase: "behavioral",
+          is_provisional: false,
+          persisted_at: "2026-03-24T20:00:05.000Z"
+        },
+        decision: decision,
+        visitor_fingerprint: nil,
+        device_cluster: nil,
+        request: {},
+        score_breakdown: {},
+        signals: [],
+        attribution: {}
+      }
+    )
+  end
+
+  def test_session_result_decision_carries_automation_and_anomaly_scores
+    base = { verdict: "bot", risk_score: 94, score: 0.94, manipulation: nil }
+    automation = { verdict: "bot", score: 97 }
+    anomaly = {
+      level: "elevated",
+      score: 72,
+      device: { level: "elevated", score: 72 },
+      network: { level: "notice", score: 31 }
+    }
+    raw_body = session_result_body(base.merge(automation: automation, anomaly: anomaly))
+    timestamp = fixture["timestamp"]
+    signature = OpenSSL::HMAC.hexdigest("SHA256", fixture["secret"], "#{timestamp}.#{raw_body}")
+
+    event = Foil::Server.verify_and_parse_webhook_event(
+      secret: fixture["secret"],
+      timestamp: timestamp,
+      raw_body: raw_body,
+      signature: signature,
+      now_seconds: fixture["now_seconds"]
+    )
+    decision = event[:data][:decision]
+    assert_equal automation, decision[:automation]
+    assert_equal anomaly, decision[:anomaly]
+    assert_equal 94, decision[:risk_score]
+
+    decision = Foil::Server.parse_webhook_event(session_result_body(base.merge(automation: nil, anomaly: nil)))[:data][:decision]
+    assert decision.key?(:automation)
+    assert_nil decision[:automation]
+    assert_nil decision[:anomaly]
+
+    decision = Foil::Server.parse_webhook_event(session_result_body(base))[:data][:decision]
+    refute decision.key?(:automation)
+    assert_nil decision[:anomaly]
+    assert_equal "bot", decision[:verdict]
+  end
+
   def test_parse_rejects_unsupported_or_malformed_events
     base = {
       id: "wevt_0123456789abcdefghjkmnpqrs",
