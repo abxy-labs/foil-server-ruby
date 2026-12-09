@@ -55,6 +55,40 @@ class SealedTokenTest < Minitest::Test
     end
   end
 
+  def test_bot_token_decision_carries_automation_and_anomaly_scores
+    fixture = load_fixture("sealed-token/vector.v2.bot.json")
+    decision = Foil::Server.verify_foil_token(fixture.fetch(:token), fixture.fetch(:secretKeys).first).fetch(:decision)
+
+    assert_equal fixture.fetch(:payload).fetch(:decision), decision
+    assert_equal({ verdict: "bot", score: 97 }, decision.fetch(:automation))
+    anomaly = decision.fetch(:anomaly)
+    assert_equal "elevated", anomaly.fetch(:level)
+    assert_equal 72, anomaly.fetch(:score)
+    assert_equal({ level: "elevated", score: 72 }, anomaly.fetch(:device))
+    assert_equal({ level: "notice", score: 31 }, anomaly.fetch(:network))
+    refute anomaly.fetch(:device).key?(:reasons)
+  end
+
+  def test_token_decision_without_scores_verifies
+    %w[sealed-token/vector.v1.json sealed-token/vector.v2.json].each do |path|
+      fixture = load_fixture(path)
+      secret = fixture[:secretKey] || fixture.fetch(:secretKeys).first
+      decision = Foil::Server.verify_foil_token(fixture.fetch(:token), secret).fetch(:decision)
+
+      assert_equal fixture.fetch(:payload).fetch(:decision), decision
+      assert_nil decision[:automation]
+      assert_nil decision[:anomaly]
+    end
+
+    payload = load_fixture("sealed-token/vector.v1.json").fetch(:payload)
+    payload = payload.merge(decision: payload.fetch(:decision).merge(automation: nil, anomaly: nil))
+    decision = Foil::Server.verify_foil_token(seal_legacy_token(payload, CAP_TEST_SECRET), CAP_TEST_SECRET).fetch(:decision)
+
+    assert decision.key?(:automation)
+    assert_nil decision[:automation]
+    assert_nil decision[:anomaly]
+  end
+
   def test_safe_verify_foil_token_invalid_fixture
     fixture = load_fixture("sealed-token/invalid.json")
     result = Foil::Server.safe_verify_foil_token(fixture.fetch(:token), "sk_live_fixture_secret")

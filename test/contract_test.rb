@@ -22,6 +22,11 @@ class ContractTest < Minitest::Test
 
   def test_only_supported_public_paths_are_exposed
     expected = [
+      "/v1/feedback",
+      "/v1/feedback/batches",
+      "/v1/feedback/batches/{batchId}",
+      "/v1/feedback/batches/{batchId}/items",
+      "/v1/feedback/{feedbackId}",
       "/v1/fingerprints",
       "/v1/fingerprints/{visitorId}",
       "/v1/organizations",
@@ -36,7 +41,8 @@ class ContractTest < Minitest::Test
       "/v1/organizations/{organizationId}/webhooks/endpoints/{endpointId}/rotations",
       "/v1/organizations/{organizationId}/webhooks/endpoints/{endpointId}/test",
       "/v1/sessions",
-      "/v1/sessions/{sessionId}"
+      "/v1/sessions/{sessionId}",
+      "/v1/sessions/{sessionId}/evaluate"
     ]
 
     assert_equal expected.sort, spec.fetch("paths").keys.sort
@@ -46,6 +52,9 @@ class ContractTest < Minitest::Test
     paths = [
       "api/sessions/list.json",
       "api/sessions/detail.json",
+      "api/sessions/evaluate-ready.json",
+      "api/sessions/evaluate-pending.json",
+      "errors/rate-limited.json",
       "api/fingerprints/list.json",
       "api/fingerprints/detail.json",
       "api/organizations/organization.json",
@@ -142,6 +151,12 @@ class ContractTest < Minitest::Test
     assert_equal ["Sessions"], spec.fetch("paths").fetch("/v1/sessions").fetch("get").fetch("tags")
     assert_equal "updateSession", spec.fetch("paths").fetch("/v1/sessions/{sessionId}").fetch("patch").fetch("operationId")
     assert_equal ["Sessions"], spec.fetch("paths").fetch("/v1/sessions/{sessionId}").fetch("patch").fetch("tags")
+    assert_equal "evaluateSession", spec.fetch("paths").fetch("/v1/sessions/{sessionId}/evaluate").fetch("post").fetch("operationId")
+    assert_equal ["Sessions"], spec.fetch("paths").fetch("/v1/sessions/{sessionId}/evaluate").fetch("post").fetch("tags")
+    assert_equal(
+      %w[wait_for timeout_ms client_user_id client_application_id client_session_id],
+      spec.fetch("components").fetch("schemas").fetch("SessionEvaluateRequest").fetch("properties").keys
+    )
     assert_equal "getVisitorFingerprint", spec.fetch("paths").fetch("/v1/fingerprints/{visitorId}").fetch("get").fetch("operationId")
     assert_equal ["Visitor fingerprints"], spec.fetch("paths").fetch("/v1/fingerprints/{visitorId}").fetch("get").fetch("tags")
     assert_equal "updateOrganization", spec.fetch("paths").fetch("/v1/organizations/{organizationId}").fetch("patch").fetch("operationId")

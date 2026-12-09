@@ -50,6 +50,38 @@ client.sessions.clear_client_session("sid_0123456789abcdefghjkmnpqrs")
 puts "#{session[:decision][:automation_status]} #{session[:highlights].first&.fetch(:summary, nil)}"
 ```
 
+### Automation and anomaly scores
+
+Each decision can carry an `automation` score (`verdict` and `score`) and an `anomaly` score (`level`, `score`, and `device` and `network` sides). You find them on session detail's `decision` and `previous_decisions`, on each listed session's `latest_decision`, on fingerprint activity, in the sealed token, and in `session.result.persisted` webhooks. Either can be `nil` or missing on older decisions, so read them with `dig`:
+
+```ruby
+session = client.sessions.get("sid_0123456789abcdefghjkmnpqrs")
+
+puts session[:decision].dig(:automation, :verdict)
+puts session[:decision].dig(:anomaly, :device, :level)
+```
+
+### Evaluate a session
+
+Call `evaluate` from your server with the Foil session ID that your page or app sends you. Foil waits up to `timeout_ms` milliseconds (default 5000, at most 15000) for the result. Set `wait_for: "fingerprint"` to return as soon as the visitor fingerprint is known. You can attach your own identifiers in the same call.
+
+```ruby
+evaluation = client.sessions.evaluate(
+  "sid_0123456789abcdefghjkmnpqrs",
+  wait_for: "verdict",
+  timeout_ms: 5000,
+  client_user_id: "user_123"
+)
+
+if evaluation[:status] == "pending"
+  # The result was not ready in time. Call evaluate again.
+else
+  puts "#{evaluation[:decision][:automation][:verdict]} #{evaluation[:decision][:anomaly][:level]}"
+end
+```
+
+When `status == "pending"`, `decision` is `nil`. With `wait_for: "fingerprint"`, `decision` can also be `nil` on a ready response. For this call the built-in transport extends its HTTP timeout to `timeout_ms` plus 10 seconds when that is longer than your configured `timeout:`, so the request does not end before Foil answers. With a custom `transport:`, configure its read timeout to allow the same margin. The call is not retried automatically.
+
 ### Sealed token verification
 
 ```ruby
@@ -147,9 +179,25 @@ begin
   client.sessions.list(limit: 999)
 rescue Foil::Server::ApiError => error
   warn "#{error.status} #{error.code} #{error.message}"
+  warn "Retry in #{error.retry_after} seconds" if error.retry_after
 end
 ```
+
+`retry_after` holds the `Retry-After` header in seconds, or `nil` when the response has no such header or its value is not a whole number of seconds.
 
 ## Support
 
 If you need help integrating Foil, start with [usefoil.com/docs](https://usefoil.com/docs).
+
+### Feedback
+
+Use a secret key with `feedback:write` to submit and retract feedback or `feedback:read` to list and retrieve it.
+
+```ruby
+item = { target: { session_id: session_id }, label: { name: "reviewed" }, external_id: "review-42" }
+feedback = client.feedback.create(item)
+page = client.feedback.list(session_id: session_id)
+client.feedback.retract(feedback[:id])
+```
+
+Use `client.feedback.batches` to create, append to, list, get, or retract a batch. Each create or append accepts up to 10,000 items and 4 MiB. Supply an external ID per item when an append may be retried.
