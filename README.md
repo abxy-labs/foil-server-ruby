@@ -47,7 +47,7 @@ client.sessions.clear_client_application("sid_0123456789abcdefghjkmnpqrs")
 client.sessions.attach_client_session("sid_0123456789abcdefghjkmnpqrs", "sess_123")
 client.sessions.clear_client_session("sid_0123456789abcdefghjkmnpqrs")
 
-puts "#{session[:decision][:automation_status]} #{session[:highlights].first&.fetch(:summary, nil)}"
+puts "#{session[:decision].dig(:automation, :verdict)} #{session[:highlights].first&.fetch(:summary, nil)}"
 ```
 
 ### Automation and anomaly scores
@@ -60,6 +60,8 @@ session = client.sessions.get("sid_0123456789abcdefghjkmnpqrs")
 puts session[:decision].dig(:automation, :verdict)
 puts session[:decision].dig(:anomaly, :device, :level)
 ```
+
+The legacy decision fields are deprecated: `verdict`, `risk_score` and `manipulation`, the webhook decision's `score`, and `automation_status` and `risk_score` on session detail decisions. Foil leaves them out for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. If you still read them, use `[]` or `dig` rather than `fetch`, and move to `automation` and `anomaly`.
 
 ### Evaluate a session
 
@@ -88,7 +90,7 @@ When `status == "pending"`, `decision` is `nil`. With `wait_for: "fingerprint"`,
 result = Foil::Server.safe_verify_foil_token(sealed_token, "sk_live_...")
 
 if result[:ok]
-  puts "#{result[:data][:decision][:verdict]} #{result[:data][:decision][:risk_score]}"
+  puts "#{result[:data][:decision].dig(:automation, :verdict)} #{result[:data][:decision].dig(:anomaly, :level)}"
 else
   warn result[:error].message
 end
@@ -98,7 +100,7 @@ end
 
 ```ruby
 client.sessions.iter(search: "signup").each do |session|
-  puts "#{session[:id]} #{session[:latest_decision][:verdict]}"
+  puts "#{session[:id]} #{session[:latest_decision].dig(:automation, :verdict)}"
 end
 ```
 
