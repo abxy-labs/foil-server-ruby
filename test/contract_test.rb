@@ -51,7 +51,9 @@ class ContractTest < Minitest::Test
   def test_expected_success_fixtures_exist
     paths = [
       "api/sessions/list.json",
+      "api/sessions/list-split-only.json",
       "api/sessions/detail.json",
+      "api/sessions/detail-split-only.json",
       "api/sessions/evaluate-ready.json",
       "api/sessions/evaluate-pending.json",
       "errors/rate-limited.json",
@@ -69,6 +71,25 @@ class ContractTest < Minitest::Test
 
     paths.each do |relative_path|
       assert File.exist?(File.join(__dir__, "..", "spec", "fixtures", relative_path)), "missing fixture #{relative_path}"
+    end
+  end
+
+  def test_legacy_decision_fields_are_optional_and_deprecated
+    schemas = spec.fetch("components").fetch("schemas")
+    legacy = {
+      "Decision" => [schemas.fetch("Decision"), %w[verdict risk_score manipulation]],
+      "SessionDetailDecision" => [schemas.fetch("SessionDetailDecision"), %w[automation_status risk_score]],
+      "SessionResultPersistedPayload.decision" => [
+        schemas.fetch("SessionResultPersistedPayload").fetch("properties").fetch("decision"),
+        %w[verdict risk_score score manipulation]
+      ]
+    }
+
+    legacy.each do |name, (schema, fields)|
+      fields.each do |field|
+        refute_includes schema.fetch("required", []), field, "#{name}.#{field}"
+        assert_equal true, schema.fetch("properties").fetch(field)["deprecated"], "#{name}.#{field}"
+      end
     end
   end
 

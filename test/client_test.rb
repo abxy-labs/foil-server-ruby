@@ -544,6 +544,61 @@ class ClientTest < Minitest::Test
     end
   end
 
+  LEGACY_DECISION_FIELDS = %i[verdict risk_score manipulation].freeze
+  LEGACY_SESSION_DETAIL_DECISION_FIELDS = %i[automation_status risk_score].freeze
+
+  # Serves the split-only session fixtures and a fingerprint whose activity decisions lack the legacy fields,
+  # as Foil returns them to organizations that receive only the automation and anomaly scores.
+  def split_only_client
+    session_detail = load_fixture("api/sessions/detail-split-only.json")
+    session_list = load_fixture("api/sessions/list-split-only.json")
+    fingerprint_detail = load_fixture("api/fingerprints/detail.json")
+    fingerprint_detail[:data][:activity][:sessions].each do |session|
+      LEGACY_DECISION_FIELDS.each { |field| session[:decision].delete(field) }
+      session[:decision][:automation] = AUTOMATION
+      session[:decision][:anomaly] = ANOMALY
+    end
+
+    Foil::Server::Client.new(
+      secret_key: "sk_live_test",
+      transport: lambda do |request|
+        case [request[:method], request[:url]]
+        when ["GET", "https://api.usefoil.com/v1/sessions/#{SESSION_ID}"], ["PATCH", "https://api.usefoil.com/v1/sessions/#{SESSION_ID}"]
+          [200, {}, JSON.dump(session_detail)]
+        when ["GET", "https://api.usefoil.com/v1/sessions"]
+          [200, {}, JSON.dump(session_list)]
+        when ["GET", "https://api.usefoil.com/v1/sessions?cursor=cur_sessions_page_2"]
+          [200, {}, JSON.dump(session_list.merge(pagination: { limit: 50, has_more: false }))]
+        when ["GET", "https://api.usefoil.com/v1/fingerprints/vid_456789abcdefghjkmnpqrstvwx"]
+          [200, {}, JSON.dump(fingerprint_detail)]
+        else
+          flunk("Unexpected request #{request[:method]} #{request[:url]}")
+        end
+      end
+    )
+  end
+
+  def test_split_only_decisions_omit_legacy_fields
+    decisions = returned_decisions(split_only_client)
+
+    decisions.each do |surface, list|
+      refute_empty list, "no #{surface} decisions in the fixture"
+      legacy = %i[current previous].include?(surface) ? LEGACY_SESSION_DETAIL_DECISION_FIELDS : LEGACY_DECISION_FIELDS
+      list.each do |decision|
+        legacy.each do |field|
+          refute decision.key?(field), "#{surface} decision has #{field}"
+          assert_nil decision[field]
+        end
+        refute_nil decision[:event_id]
+        refute_nil decision[:automation], "#{surface} decision lost automation"
+        refute_nil decision[:anomaly], "#{surface} decision lost anomaly"
+      end
+    end
+    assert_equal({ verdict: "bot", score: 94 }, decisions[:current].first[:automation])
+    assert_equal "tampering", decisions[:current].first.dig(:anomaly, :device, :reasons, 0, :key)
+    assert_equal "human", decisions[:list].first.dig(:automation, :verdict)
+  end
+
   def error_client(status, headers, body)
     Foil::Server::Client.new(
       secret_key: "sk_live_test",

@@ -128,6 +128,33 @@ class WebhooksTest < Minitest::Test
     assert_equal "bot", decision[:verdict]
   end
 
+  def test_split_only_session_result_decision_omits_legacy_fields
+    automation = { verdict: "bot", score: 97 }
+    anomaly = {
+      level: "elevated",
+      score: 72,
+      device: { level: "elevated", score: 72 },
+      network: { level: "notice", score: 31 }
+    }
+    raw_body = session_result_body(automation: automation, anomaly: anomaly)
+    timestamp = fixture["timestamp"]
+    signature = OpenSSL::HMAC.hexdigest("SHA256", fixture["secret"], "#{timestamp}.#{raw_body}")
+
+    decision = Foil::Server.verify_and_parse_webhook_event(
+      secret: fixture["secret"],
+      timestamp: timestamp,
+      raw_body: raw_body,
+      signature: signature,
+      now_seconds: fixture["now_seconds"]
+    )[:data][:decision]
+
+    assert_equal({ automation: automation, anomaly: anomaly }, decision)
+    %i[verdict risk_score score manipulation].each do |field|
+      refute decision.key?(field)
+      assert_nil decision[field]
+    end
+  end
+
   def test_parse_rejects_unsupported_or_malformed_events
     base = {
       id: "wevt_0123456789abcdefghjkmnpqrs",

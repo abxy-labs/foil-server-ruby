@@ -89,6 +89,20 @@ class SealedTokenTest < Minitest::Test
     assert_nil decision[:anomaly]
   end
 
+  def test_split_only_token_decision_omits_legacy_fields
+    payload = load_fixture("sealed-token/vector.v2.bot.json").fetch(:payload)
+    payload = payload.merge(decision: payload.fetch(:decision).reject { |key, _| %i[verdict risk_score manipulation].include?(key) })
+    decision = Foil::Server.verify_foil_token(seal_legacy_token(payload, CAP_TEST_SECRET), CAP_TEST_SECRET).fetch(:decision)
+
+    assert_equal payload.fetch(:decision), decision
+    %i[verdict risk_score manipulation].each do |field|
+      refute decision.key?(field)
+      assert_nil decision[field]
+    end
+    assert_equal({ verdict: "bot", score: 97 }, decision.fetch(:automation))
+    assert_equal "elevated", decision.fetch(:anomaly).fetch(:level)
+  end
+
   def test_safe_verify_foil_token_invalid_fixture
     fixture = load_fixture("sealed-token/invalid.json")
     result = Foil::Server.safe_verify_foil_token(fixture.fetch(:token), "sk_live_fixture_secret")
