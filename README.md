@@ -52,7 +52,7 @@ puts "#{session[:decision].dig(:automation, :verdict)} #{session[:highlights].fi
 
 ### Automation and anomaly scores
 
-Each decision can carry an `automation` score (`verdict` and `score`) and an `anomaly` score (`level`, `score`, and `device` and `network` sides). You find them on session detail's `decision` and `previous_decisions`, on each listed session's `latest_decision`, on fingerprint activity, in the sealed token, and in `session.result.persisted` webhooks. Either can be `nil` or missing on older decisions, so read them with `dig`:
+Each decision carries an `automation` score (`verdict` and `score`) and an `anomaly` score (`level`, `score`, and `device` and `network` sides). You find them on session detail's `decision` and `previous_decisions`, on each listed session's `latest_decision`, on fingerprint activity, in the sealed token, and in `session.result.persisted` webhooks. Either can be `nil` or missing when Foil has no score for that decision, so read them with `dig`:
 
 ```ruby
 session = client.sessions.get("sid_0123456789abcdefghjkmnpqrs")
@@ -60,8 +60,6 @@ session = client.sessions.get("sid_0123456789abcdefghjkmnpqrs")
 puts session[:decision].dig(:automation, :verdict)
 puts session[:decision].dig(:anomaly, :device, :level)
 ```
-
-The legacy decision fields are deprecated: `verdict`, `risk_score` and `manipulation`, the webhook decision's `score`, and `automation_status` and `risk_score` on session detail decisions. Foil leaves them out for organizations that receive only the automation and anomaly scores, which includes every organization created after this change. If you still read them, use `[]` or `dig` rather than `fetch`, and move to `automation` and `anomaly`.
 
 ### Evaluate a session
 

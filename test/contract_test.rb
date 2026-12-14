@@ -74,7 +74,7 @@ class ContractTest < Minitest::Test
     end
   end
 
-  def test_legacy_decision_fields_are_optional_and_deprecated
+  def test_legacy_decision_fields_are_not_required
     schemas = spec.fetch("components").fetch("schemas")
     legacy = {
       "Decision" => [schemas.fetch("Decision"), %w[verdict risk_score manipulation]],
@@ -88,7 +88,6 @@ class ContractTest < Minitest::Test
     legacy.each do |name, (schema, fields)|
       fields.each do |field|
         refute_includes schema.fetch("required", []), field, "#{name}.#{field}"
-        assert_equal true, schema.fetch("properties").fetch(field)["deprecated"], "#{name}.#{field}"
       end
     end
   end
