@@ -46,12 +46,12 @@ module Foil
             perform_http_request(method, url, headers, body, timeout)
           end
 
-        request_id = response_headers["x-request-id"] || response_headers["X-Request-Id"]
+        request_id = header_value(response_headers, "x-request-id")
 
         if status >= 400
           retry_after = parse_retry_after(response_headers)
           payload = parse_json(response_body)
-          if payload[:error].is_a?(Hash)
+          if payload.is_a?(Hash) && payload[:error].is_a?(Hash)
             error = payload[:error]
             details = error[:details].is_a?(Hash) ? error[:details] : {}
             raise ApiError.new(
@@ -70,9 +70,12 @@ module Foil
         end
 
         return {} unless expect_content
-        return {} if status == 204 || response_body.nil? || response_body.empty?
-
-        parse_json(response_body)
+        payload = parse_json(response_body.to_s)
+        unless payload.is_a?(Hash) && !payload[:data].nil?
+          raise ApiError.new(status: status, code: "response.invalid_json",
+                             message: "Foil API returned an invalid response envelope.", request_id: request_id)
+        end
+        payload
       end
 
       # Seconds to allow an evaluate call: the configured timeout, or the server's long-poll
@@ -111,20 +114,25 @@ module Foil
       def build_url(path, query)
         url = URI.join(@base_url.end_with?("/") ? @base_url : "#{@base_url}/", path.sub(%r{\A/}, ""))
         compact_query = query.each_with_object({}) do |(key, value), memo|
-          memo[key] = value unless value.nil? || value == ""
+          memo[key] = value unless value.nil?
         end
         url.query = URI.encode_www_form(compact_query) unless compact_query.empty?
         url
       end
       private :build_url
 
+      def header_value(headers, key)
+        return nil unless headers.respond_to?(:each_pair)
+
+        _, value = headers.each_pair.find { |name, _| name.to_s.casecmp?(key) }
+        Array(value).first
+      end
+      private :header_value
+
       # Retry-After in whole seconds. Header names are matched case-insensitively; an
       # HTTP-date, a negative or fractional value, or a missing header gives nil.
       def parse_retry_after(headers)
-        return nil unless headers.respond_to?(:each_pair)
-
-        _name, value = headers.each_pair.find { |name, _value| name.to_s.casecmp?("retry-after") }
-        value = Array(value).first.to_s.strip
+        value = header_value(headers, "retry-after").to_s.strip
         /\A\d+\z/.match?(value) ? value.to_i : nil
       end
       private :parse_retry_after

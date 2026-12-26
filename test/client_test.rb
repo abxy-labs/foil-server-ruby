@@ -1,6 +1,34 @@
 require_relative "test_helper"
 
 class ClientTest < Minitest::Test
+  def test_preserves_empty_exact_filters
+    %i[client_user_id client_session_id client_application_id].each do |field|
+      client = Foil::Server::Client.new(secret_key: "test", transport: lambda do |request|
+        assert_equal "#{field}=", URI.parse(request[:url]).query
+        [200, {}, '{"data":[],"pagination":{"limit":1,"has_more":false}}']
+      end)
+      client.sessions.list(**{field => ""})
+    end
+  end
+
+  def test_transport_error_headers_and_non_object_bodies
+    ["{}", "null", "[]", "Busy"].each do |body|
+      client = Foil::Server::Client.new(secret_key: "test", transport: lambda do |_request|
+        [429, {"X-Request-ID" => "test", "Retry-After" => "30"}, body]
+      end)
+      error = assert_raises(Foil::Server::ApiError) { client.sessions.list }
+      assert_equal [429, "test", 30], [error.status, error.request_id, error.retry_after]
+    end
+  end
+
+  def test_rejects_missing_session_data
+    ["", "null", "{}", "broken"].each do |body|
+      client = Foil::Server::Client.new(secret_key: "test", transport: ->(_request) { [200, {}, body] })
+      error = assert_raises(Foil::Server::ApiError) { client.sessions.get("sid_example") }
+      assert_equal "response.invalid_json", error.code
+    end
+  end
+
   def test_feedback_items_and_batches
     expected = [
       ["POST", "/v1/feedback", "item"],
