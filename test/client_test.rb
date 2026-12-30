@@ -11,6 +11,30 @@ class ClientTest < Minitest::Test
     end
   end
 
+  def test_api_key_ip_limits_expiry_and_client_target
+    limits = { allowed_ips: ["203.0.113.0/24"], expires_at: "2027-06-30T00:00:00.000Z" }
+    bodies = []
+    client = Foil::Server::Client.new(secret_key: "test", transport: lambda do |request|
+      bodies << JSON.parse(request[:body], symbolize_names: true)
+      [200, {}, JSON.dump(data: limits)]
+    end)
+    keys = client.organizations.api_keys
+
+    assert_equal limits, keys.create("org", name: "Backend", type: "secret", scopes: ["*"], **limits)
+    keys.create("org", name: "App", type: "publishable", client_target: "native-ios")
+    keys.update("org", "key", **limits)
+    keys.update("org", "key", allowed_ips: [])
+    keys.clear_expires_at("org", "key")
+
+    assert_equal [
+      { name: "Backend", type: "secret", scopes: ["*"], **limits },
+      { name: "App", type: "publishable", client_target: "native-ios" },
+      limits,
+      { allowed_ips: [] },
+      { expires_at: nil }
+    ], bodies
+  end
+
   def test_transport_error_headers_and_non_object_bodies
     ["{}", "null", "[]", "Busy"].each do |body|
       client = Foil::Server::Client.new(secret_key: "test", transport: lambda do |_request|

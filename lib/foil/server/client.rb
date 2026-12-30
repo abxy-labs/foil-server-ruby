@@ -393,13 +393,18 @@ module Foil
     end
 
     class ApiKeysResource < BaseResource
-      def create(organization_id, name:, type: nil, environment: nil, allowed_origins: nil, scopes: nil)
+      # `allowed_ips` and `expires_at` apply to secret keys only: up to 100 IP addresses or CIDR
+      # ranges, and a future RFC 3339 time with a time zone.
+      def create(organization_id, name:, type: nil, environment: nil, client_target: nil, allowed_origins: nil, scopes: nil, allowed_ips: nil, expires_at: nil)
         payload = @client.request_json("POST", "/v1/organizations/#{CGI.escape(organization_id)}/api-keys", body: compact({
           name: name,
           type: type,
           environment: environment,
+          client_target: client_target,
           allowed_origins: allowed_origins,
-          scopes: scopes
+          scopes: scopes,
+          allowed_ips: allowed_ips,
+          expires_at: expires_at
         }))
         payload[:data]
       end
@@ -412,12 +417,22 @@ module Foil
         list_result(payload)
       end
 
-      def update(organization_id, key_id, name: nil, allowed_origins: nil, scopes: nil)
+      # Arguments left nil are unchanged. Pass `allowed_ips: []` to let a secret key work from any
+      # address, and use `clear_expires_at` to remove its expiry.
+      def update(organization_id, key_id, name: nil, allowed_origins: nil, scopes: nil, allowed_ips: nil, expires_at: nil)
         @client.request_json("PATCH", "/v1/organizations/#{CGI.escape(organization_id)}/api-keys/#{CGI.escape(key_id)}", body: compact({
           name: name,
           allowed_origins: allowed_origins,
-          scopes: scopes
+          scopes: scopes,
+          allowed_ips: allowed_ips,
+          expires_at: expires_at
         }))[:data]
+      end
+
+      def clear_expires_at(organization_id, key_id)
+        @client.request_json("PATCH", "/v1/organizations/#{CGI.escape(organization_id)}/api-keys/#{CGI.escape(key_id)}", body: {
+          expires_at: nil
+        })[:data]
       end
 
       def revoke(organization_id, key_id)
